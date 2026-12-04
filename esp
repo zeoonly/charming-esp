@@ -550,11 +550,13 @@ local function applyAimbot(dt)
         return
     end
 
-    -- Only scan every 0.05s instead of every frame
+    -- Rescan target periodically, or immediately if we have no valid target
     aimbotAccum += dt
-    if aimbotAccum < 0.05 and AimbotTarget and AimbotTarget.part.Parent then
-        -- reuse current target, still smoothly aim
-    else
+    local needsScan = (aimbotAccum >= 0.05)
+        or not AimbotTarget
+        or not AimbotTarget.part
+        or not AimbotTarget.part.Parent
+    if needsScan then
         aimbotAccum = 0
         AimbotTarget = getClosestToCursor(
             Config.AimbotFOV,
@@ -564,13 +566,24 @@ local function applyAimbot(dt)
         )
     end
 
-    if not AimbotTarget then return end
+    if not AimbotTarget or not AimbotTarget.part or not AimbotTarget.part.Parent then
+        return
+    end
     if Config.AimbotVisibleCheck and not isVisible(AimbotTarget.part) then return end
 
-    local currentCF = Camera.CFrame
-    local desiredCF = CFrame.new(currentCF.Position, AimbotTarget.part.Position)
-    local smoothFactor = math.clamp((1 - Config.AimbotSmoothing) * dt * 60, 0, 1)
-    Camera.CFrame = currentCF:Lerp(desiredCF, smoothFactor)
+    -- Anchor aim to HumanoidRootPart (matches reference logic)
+    local char = AimbotTarget.player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local targetPos = AimbotTarget.part.Position
+    local desiredCFrame = CFrame.lookAt(hrp.Position, targetPos)
+
+    -- Map AimbotSmoothing (0.02..0.9) -> lerp strength.
+    -- Low value = snappy, high value = smooth.
+    local lerpFactor = math.clamp(1 - Config.AimbotSmoothing, 0.05, 0.95)
+
+    Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, lerpFactor)
 end
 
 -- ============ TRIGGERBOT (fixed: uses task.delay, not yield) ============
