@@ -1,6 +1,5 @@
 -- ✨ Charming Combat — Optimized ✨
--- Fixed lag: bounded connections, throttled updates, less per-frame work
--- Aimbot fixed: uses CFrame.lookAt(hrp.Position, target) + holds LMB when locked
+-- Aimbot fixed: CFrame.lookAt(hrp.Position, target) + holds LeftControl when locked
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -51,7 +50,7 @@ local Config = {
     AimbotDrawFOV = true,
     AimbotTeamCheck = true,
     AimbotMaxDistance = 500,
-    AimbotHoldLeftClick = true,   -- holds LMB while locked on
+    AimbotHoldLeftCtrl = true,
 
     TriggerbotEnabled = false,
     TriggerbotDelay = 0.05,
@@ -438,7 +437,7 @@ createToggle("Enable Aimbot", "AimbotEnabled", "🎯")
 createToggle("Visible Only", "AimbotVisibleCheck", "👀")
 createToggle("Draw FOV Circle", "AimbotDrawFOV", "⭕")
 createToggle("Aimbot Team Check", "AimbotTeamCheck", "🛡")
-createToggle("Hold Left Click", "AimbotHoldLeftClick", "🖱")
+createToggle("Hold Left Ctrl", "AimbotHoldLeftCtrl", "⌨")
 createSlider("FOV", "AimbotFOV", 20, 400, 5, "📐")
 createSlider("Smoothness", "AimbotSmoothing", 0.02, 0.9, 0.01, "💧")
 
@@ -545,21 +544,21 @@ local function getClosestToCursor(fovRadius, partName, useTeamCheck, maxDist)
 end
 
 local aimbotAccum = 0
-local aimbotHoldingLMB = false
+local aimbotHoldingCtrl = false
 
-local function releaseAimbotLMB()
-    if aimbotHoldingLMB then
+local function releaseAimbotCtrl()
+    if aimbotHoldingCtrl then
         pcall(function()
-            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.LeftControl, false, game)
         end)
-        aimbotHoldingLMB = false
+        aimbotHoldingCtrl = false
     end
 end
 
 local function applyAimbot(dt)
     if not Config.AimbotEnabled then
         AimbotTarget = nil
-        releaseAimbotLMB()
+        releaseAimbotCtrl()
         return
     end
 
@@ -584,14 +583,14 @@ local function applyAimbot(dt)
         and (not Config.AimbotVisibleCheck or isVisible(AimbotTarget.part))
 
     if not hasValidTarget then
-        releaseAimbotLMB()
+        releaseAimbotCtrl()
         return
     end
 
     local char = AimbotTarget.player.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp then
-        releaseAimbotLMB()
+        releaseAimbotCtrl()
         return
     end
 
@@ -601,11 +600,11 @@ local function applyAimbot(dt)
     local lerpFactor = math.clamp(1 - Config.AimbotSmoothing, 0.05, 0.95)
     Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, lerpFactor)
 
-    if Config.AimbotHoldLeftClick and not aimbotHoldingLMB then
+    if Config.AimbotHoldLeftCtrl and not aimbotHoldingCtrl then
         pcall(function()
-            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.LeftControl, false, game)
         end)
-        aimbotHoldingLMB = true
+        aimbotHoldingCtrl = true
     end
 end
 
@@ -760,7 +759,7 @@ runConn = RunService.RenderStepped:Connect(function(dt)
     end
 end)
 
--- ============ AIMBOT KEY (legacy flag, no longer required) ============
+-- ============ AIMBOT KEY (legacy, unused) ============
 track(UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.UserInputType == Config.AimbotKey then
@@ -817,8 +816,8 @@ local function Kill()
     if Killed then return end
     Killed = true
 
-    -- Release any held left-click so the game doesn't get stuck
-    releaseAimbotLMB()
+    -- Release held LeftControl so the game doesn't get stuck
+    releaseAimbotCtrl()
 
     if runConn then pcall(function() runConn:Disconnect() end) end
     for _, c in ipairs(Connections) do
@@ -853,4 +852,4 @@ end))
 _G._CharmCombatCleanup = Kill
 
 print("✨ Charming Combat loaded — press DELETE or ✕ to unload")
-print("   ESP: ON  |  Aimbot: auto-aims + holds LMB when target in FOV  |  Triggerbot: toggle in menu")
+print("   ESP: ON  |  Aimbot: auto-aims + holds LeftControl when target in FOV  |  Triggerbot: toggle in menu")
