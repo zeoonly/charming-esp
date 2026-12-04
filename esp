@@ -1,5 +1,6 @@
 -- ✨ Charming Combat — Optimized ✨
 -- Fixed lag: bounded connections, throttled updates, less per-frame work
+-- Aimbot fixed: uses CFrame.lookAt(hrp.Position, target) + holds LMB when locked
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -50,6 +51,7 @@ local Config = {
     AimbotDrawFOV = true,
     AimbotTeamCheck = true,
     AimbotMaxDistance = 500,
+    AimbotHoldLeftClick = true,   -- holds LMB while locked on
 
     TriggerbotEnabled = false,
     TriggerbotDelay = 0.05,
@@ -310,7 +312,7 @@ local function createToggle(name, key, emoji)
     return Card
 end
 
--- ============ SLIDER (fixed: no per-slider global connections) ============
+-- ============ SLIDER ============
 local ActiveSlider = nil
 
 local function createSlider(name, key, minVal, maxVal, step, emoji)
@@ -390,7 +392,6 @@ local function createSlider(name, key, minVal, maxVal, step, emoji)
     return Card
 end
 
--- Single global connection for slider dragging (instead of one per slider)
 track(UserInputService.InputChanged:Connect(function(input)
     if ActiveSlider and input.UserInputType == Enum.UserInputType.MouseMovement then
         ActiveSlider(input.Position.X)
@@ -437,6 +438,7 @@ createToggle("Enable Aimbot", "AimbotEnabled", "🎯")
 createToggle("Visible Only", "AimbotVisibleCheck", "👀")
 createToggle("Draw FOV Circle", "AimbotDrawFOV", "⭕")
 createToggle("Aimbot Team Check", "AimbotTeamCheck", "🛡")
+createToggle("Hold Left Click", "AimbotHoldLeftClick", "🖱")
 createSlider("FOV", "AimbotFOV", 20, 400, 5, "📐")
 createSlider("Smoothness", "AimbotSmoothing", 0.02, 0.9, 0.01, "💧")
 
@@ -447,7 +449,7 @@ createToggle("Trigger Team Check", "TriggerbotTeamCheck", "🛡")
 createSlider("Delay (s)", "TriggerbotDelay", 0.0, 1.0, 0.01, "⏱")
 createSlider("Trigger FOV", "TriggerbotFOV", 2, 60, 1, "🎯")
 
--- ============ ESP LOGIC (fixed: no duplicate CharacterAdded) ============
+-- ============ ESP LOGIC ============
 local function isSameTeam(player, useTeamCheck)
     if not useTeamCheck then return false end
     if not player.Team or not LocalPlayer.Team then return false end
@@ -489,7 +491,6 @@ local function attachESP(player)
     box.Adornee = char
     box.Parent = char
 
-    -- ONE CharacterAdded connection per player, stored in ESP and cleaned up
     local conn
     conn = player.CharacterAdded:Connect(function()
         if Killed then return end
@@ -500,7 +501,7 @@ local function attachESP(player)
     ESP[player] = { Highlight = hl, SelectionBox = box, Conn = conn }
 end
 
--- ============ AIMBOT (fixed: throttled raycast) ============
+-- ============ AIMBOT ============
 local function isVisible(targetPart)
     if not Config.AimbotVisibleCheck then return true end
     local origin = Camera.CFrame.Position
@@ -544,13 +545,24 @@ local function getClosestToCursor(fovRadius, partName, useTeamCheck, maxDist)
 end
 
 local aimbotAccum = 0
+local aimbotHoldingLMB = false
+
+local function releaseAimbotLMB()
+    if aimbotHoldingLMB then
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+        end)
+        aimbotHoldingLMB = false
+    end
+end
+
 local function applyAimbot(dt)
-    if not Config.AimbotEnabled or not AimbotHeld then
+    if not Config.AimbotEnabled then
         AimbotTarget = nil
+        releaseAimbotLMB()
         return
     end
 
-    -- Rescan target periodically, or immediately if we have no valid target
     aimbotAccum += dt
     local needsScan = (aimbotAccum >= 0.05)
         or not AimbotTarget
@@ -566,27 +578,38 @@ local function applyAimbot(dt)
         )
     end
 
-    if not AimbotTarget or not AimbotTarget.part or not AimbotTarget.part.Parent then
+    local hasValidTarget = AimbotTarget
+        and AimbotTarget.part
+        and AimbotTarget.part.Parent
+        and (not Config.AimbotVisibleCheck or isVisible(AimbotTarget.part))
+
+    if not hasValidTarget then
+        releaseAimbotLMB()
         return
     end
-    if Config.AimbotVisibleCheck and not isVisible(AimbotTarget.part) then return end
 
-    -- Anchor aim to HumanoidRootPart (matches reference logic)
     local char = AimbotTarget.player.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
+    if not hrp then
+        releaseAimbotLMB()
+        return
+    end
 
     local targetPos = AimbotTarget.part.Position
     local desiredCFrame = CFrame.lookAt(hrp.Position, targetPos)
 
-    -- Map AimbotSmoothing (0.02..0.9) -> lerp strength.
-    -- Low value = snappy, high value = smooth.
     local lerpFactor = math.clamp(1 - Config.AimbotSmoothing, 0.05, 0.95)
-
     Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, lerpFactor)
+
+    if Config.AimbotHoldLeftClick and not aimbotHoldingLMB then
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+        end)
+        aimbotHoldingLMB = true
+    end
 end
 
--- ============ TRIGGERBOT (fixed: uses task.delay, not yield) ============
+-- ============ TRIGGERBOT ============
 local function isCrosshairOnTarget(fovTolerance, partName, useTeamCheck, maxDist)
     local mouse = UserInputService:GetMouseLocation()
     local myPos = Camera.CFrame.Position
@@ -630,7 +653,6 @@ local function applyTriggerbot(dt)
     TriggerCooldown = math.max(0, TriggerCooldown - dt)
     if TriggerCooldown > 0 then return end
 
-    -- Only scan every 0.03s
     triggerAccum += dt
     if triggerAccum < 0.03 then return end
     triggerAccum = 0
@@ -649,7 +671,7 @@ local function applyTriggerbot(dt)
     end
 end
 
--- ============ MAIN LOOP (fixed: throttle expensive ops) ============
+-- ============ MAIN LOOP ============
 local t = 0
 local espTick = 0
 local runConn
@@ -658,7 +680,6 @@ runConn = RunService.RenderStepped:Connect(function(dt)
     t += dt
     espTick += dt
 
-    -- ESP update only every 0.1s
     if espTick >= 0.1 then
         espTick = 0
         for player, data in pairs(ESP) do
@@ -707,7 +728,6 @@ runConn = RunService.RenderStepped:Connect(function(dt)
             if box then
                 box.Visible = Config.ThickOutline
                 box.Color3 = c
-                -- Only set LineThickness when it actually changes (avoid recompute)
                 if box.LineThickness ~= Config.BoxThickness then
                     box.LineThickness = Config.BoxThickness
                 end
@@ -718,7 +738,6 @@ runConn = RunService.RenderStepped:Connect(function(dt)
     pcall(applyAimbot, dt)
     pcall(applyTriggerbot, dt)
 
-    -- FOV circle updates only when drawn
     if hasDrawing then
         local viewport = Camera.ViewportSize
         local center = Vector2.new(viewport.X / 2, viewport.Y / 2)
@@ -741,7 +760,7 @@ runConn = RunService.RenderStepped:Connect(function(dt)
     end
 end)
 
--- ============ AIMBOT KEY ============
+-- ============ AIMBOT KEY (legacy flag, no longer required) ============
 track(UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.UserInputType == Config.AimbotKey then
@@ -798,6 +817,9 @@ local function Kill()
     if Killed then return end
     Killed = true
 
+    -- Release any held left-click so the game doesn't get stuck
+    releaseAimbotLMB()
+
     if runConn then pcall(function() runConn:Disconnect() end) end
     for _, c in ipairs(Connections) do
         pcall(function() c:Disconnect() end)
@@ -831,4 +853,4 @@ end))
 _G._CharmCombatCleanup = Kill
 
 print("✨ Charming Combat loaded — press DELETE or ✕ to unload")
-print("   ESP: ON  |  Aimbot: RIGHT MOUSE  |  Triggerbot: toggle in menu")
+print("   ESP: ON  |  Aimbot: auto-aims + holds LMB when target in FOV  |  Triggerbot: toggle in menu")
